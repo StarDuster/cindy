@@ -3263,7 +3263,8 @@ const PINNED_DISPATCH_PORTS = {
     'sharedTaskMetadataTopic', 'sharedTaskAccessFailure', 'MAX_SHARED_TASK_TOPICS', 'refreshSharedTaskPeer',
     'releaseSharedTaskWatchesOnWorkdirChange', 'admitSharedTaskFsWatchTopics', 'setBroadcastTapListener', 'broadcastTap',
     'RECOVERY_CHECKPOINT_MARKER', 'sanitizeBotAuthorizationMetaForRemote', 'projectInteractionDismissedForRemote',
-    'projectInteractionRequestForRemote', 'remoteWorkingDirRejectionToIpcError', 'readTelegramRemoteStatus', 'stopFilePeers'],
+    'projectInteractionRequestForRemote', 'remoteWorkingDirRejectionToIpcError', 'readTelegramRemoteStatus', 'stopFilePeers',
+    'fetchLocalMediaToOss'],
   'service-gate': ['executeTaskTags', 'dispatchLocalInvoke'],
   'refused-at-entry': ['requestPluginOauth', 'requestFilePeer', 'sshAccessTarget', 'setTelegramRemoteOnline'],
   unbound: ['readUsageWidgetSnapshot', 'configureStandbyGuestCleanup', 'prepareShareAvailability',
@@ -3271,7 +3272,7 @@ const PINNED_DISPATCH_PORTS = {
     'readKimiCodingAccountUsage', 'readOpenCodeGoAccountUsage', 'requestTaskMigration',
     'delegatedProviderShareGuestAccess', 'locallyProvenProviderShareDelegation',
     'delegatedProviderShareLeases', 'invalidateProviderShareDelegation',
-    'remoteDesktop', 'requestRemoteDesktop', 'remoteCredentialHost', 'fetchLocalMediaToOss', 'transcribeRemoteVoiceInput',
+    'remoteDesktop', 'requestRemoteDesktop', 'remoteCredentialHost', 'transcribeRemoteVoiceInput',
     'adviseAndRecordVoiceInputDictionaryLearning',
     'buildMobileDictionarySnapshot', 'mutateMobileDictionary', 'remoteVoiceCall'],
 };
