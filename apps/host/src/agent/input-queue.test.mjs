@@ -30,6 +30,7 @@ import { AUTH_SESSION_KEY } from '../../../desktop/src/main/authCredentialKeys.t
 
 import { createHostHistoryReader, readMessagesList } from './history.ts';
 import { createInputQueue, holdTaskForProfile, PROFILE_HOLD_LOCK } from './input-queue.mjs';
+import { HOST_CONTRACT_CHANNELS } from '@cindy/maker-shared/host-channel-contract';
 import { attachMainOwnedInputBoundary } from '../../../desktop/src/main/maker-ipc/mobileClientPromptNote.ts';
 import { USAGE_LIMIT_RESET_AUTO_RESUME_REASON } from '../../../desktop/src/shared/agentInputQueue.ts';
 import { AgentInputCoordinator } from '../../../desktop/src/main/maker-ipc/agent-input-coordinator.ts';
@@ -1490,6 +1491,24 @@ test('steer shares note memory and preserves question classification and persist
   assert.equal(session.steerOptions[1][SUPERSEDE_ASYNC_QUESTIONS], undefined);
   assert.notEqual(session.sent.at(-1), 'steer:change direction', 'compaction requires the environment note again');
   assert.equal(h.persisted.find(row => row.clientId === 'follow-up').content, 'change direction');
+});
+
+test('remote steer routes a queued message to the live turn and removes it from the queue', async t => {
+  const h = createHarness();
+  t.after(() => h.queue.dispose());
+  const sessionId = 'remote-queue-steer';
+  const item = { clientId: 'queued', text: 'change direction' };
+  await enqueue(h, sessionId, { clientId: 'first', text: 'start' });
+  await h.queue.enqueue(sessionId, item);
+  assert.ok(h.queue.projection(sessionId).pendingQueue.some(row => row.clientId === item.clientId));
+  const contract = HOST_CONTRACT_CHANNELS.find(entry => entry.desktopChannel === 'maker:input:steer');
+  const invoke = createHostService({ input: h.queue });
+  const response = await runDeviceLinkInvokeContext({ controllerDeviceId: 'phone', controllerPlatform: 'ios', channel: contract.desktopChannel },
+    () => invoke(contract.hostPath, contract.body([sessionId, item, { removeFromQueue: true }]), { caller: 'device:phone' }));
+  assert.equal(response.status, 200);
+  assert.equal(h.maker.getSession(sessionId).steerOptions.length, 1);
+  assert.equal(h.persisted.find(row => row.clientId === item.clientId)?.content, item.text);
+  assert.ok(!h.queue.projection(sessionId).pendingQueue.some(row => row.clientId === item.clientId));
 });
 
 // Shared steer now reads App context asynchronously. A reply prepared for an

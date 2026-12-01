@@ -369,7 +369,8 @@ export function createHostService(deps) {
         return { status: 200, body: await deps.input.stop(String(body.sessionId ?? '')) };
     }
     if (url.pathname === '/api/input/steer') {
-        const result = await deps.input.steer(String(body.sessionId ?? ''), body.item ?? {});
+        const control = body.opts?.removeFromQueue === true ? { removeFromQueue: true } : undefined;
+        const result = await deps.input.steer(String(body.sessionId ?? ''), body.item ?? {}, control);
         return { status: 200, body: await (typeof result === 'boolean' ? { ok: result } : { ok: true, projection: result }) };
     }
     if (url.pathname === '/api/input/remove') {

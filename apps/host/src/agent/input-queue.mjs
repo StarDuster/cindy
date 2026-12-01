@@ -1377,13 +1377,16 @@ export function createInputQueue(deps) {
           let accepted = false;
           try {
             await control?.beforeMutation?.();
-            accepted = await coordinator.steer(id, prepared.item, control?.expectedTurn ? {
-              expectedTurnSession: control.expectedTurn.session,
-              expectedTurnGeneration: control.expectedTurn.turnGeneration,
-              beforeMutation: control.beforeMutation,
-              touchUserSend: true,
-              fallbackToTurn: false,
-            } : undefined);
+            accepted = await coordinator.steer(id, prepared.item, {
+              ...(control?.removeFromQueue === true ? { removeFromQueue: true } : {}),
+              ...(control?.expectedTurn ? {
+                expectedTurnSession: control.expectedTurn.session,
+                expectedTurnGeneration: control.expectedTurn.turnGeneration,
+                beforeMutation: control.beforeMutation,
+                touchUserSend: true,
+                fallbackToTurn: false,
+              } : {}),
+            });
             if (accepted) {
               await flushed(id);
               await attachmentOwnership.markDurable(id, item.clientId, prepared.ownerId ?? undefined);
