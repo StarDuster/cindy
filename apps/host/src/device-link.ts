@@ -114,6 +114,8 @@ import type { createHostDiscord } from './discord.js';
 import type { BotImAdoptablePersonalBotsPayload } from '../../desktop/src/shared/botImConnection.js';
 import { readHostDeviceInfo, readHostDeviceName as deviceName } from './platform/machine-status.js';
 import { normalizeAgentNetReportedName } from '@cindy/device-link';
+import { registerHostDeviceLinkGitOps, type HostDeviceLinkGitOpsHandle } from './device-link-git-ops.js';
+import type { GitWatchSubscribeFn } from '../../desktop/src/main/git-context/GitContextService.js';
 
 /**
  * What each port the Host hands the shared inbound dispatch (dispatch.ts InboundDispatchPorts) can do
@@ -220,6 +222,10 @@ export interface HostDeviceLinkPorts {
   piSubagent: ReturnType<typeof createPiSubagentControl> & Pick<StopAgentTaskHandlerDeps, 'getLiveSession'>;
   /** Assembled by Host startup; Device Link only validates and forwards requests. */
   worktree: HostWorktreeLifecycle;
+  /** Optional watcher backend override for `git-context:watch` tests; production uses pure-Node `fs.watch`. */
+  gitContextWatchSubscribe?: GitWatchSubscribeFn;
+  /** Optional idle grace override for `git-context:unwatch` tests; production uses the default grace window. */
+  gitContextUnwatchGraceMs?: number;
   version: string;
   getWsUrl(): string;
   getToken(): Promise<string | null>;
@@ -1311,6 +1317,7 @@ export function createHostDeviceLink(deps: HostDeviceLinkPorts) {
   const remotePlugins = deps.remotePlugins;
   let pluginManagement: ReturnType<typeof createHostRemotePluginManagement> | undefined;
   let packagePeer: ReturnType<typeof createHostPackageFilePeer> | undefined;
+  let gitOps: HostDeviceLinkGitOpsHandle | null = null;
   const dispatchPorts = explicitPorts<InboundDispatchPorts>({
     allowBotGroupViewTopics: !!groupEntry,
     ...(unboundPorts as Record<UnboundDispatchPort, undefined>),
@@ -1382,6 +1389,10 @@ export function createHostDeviceLink(deps: HostDeviceLinkPorts) {
     },
     stopFilePeers: peer => {
       packagePeer?.stop(peer);
+      // Permanent link-close, revocation, and full-controller drops invoke this hook while
+      // transient `transport-timeout` resets return early in dispatch.ts without calling it.
+      if (peer) gitOps?.releaseController(peer);
+      else gitOps?.releaseAllControllers();
       // Check after the dispatcher finishes retiring its accepted links.
       if (pluginManagement) queueMicrotask(() => pluginManagement?.invalidate());
     },
@@ -1449,6 +1460,15 @@ export function createHostDeviceLink(deps: HostDeviceLinkPorts) {
       broadcastTap.tapWindowBroadcast(channel, payload, scope.ownerStamp);
     }
   };
+  gitOps = registerHostDeviceLinkGitOps({
+    registry,
+    worktrees,
+    assertCurrent,
+    refuseWhileHeld,
+    emitScoped,
+    subscribeFn: deps.gitContextWatchSubscribe,
+    unwatchGraceMs: deps.gitContextUnwatchGraceMs,
+  });
   const readSessionMetaForActivity = async (sessionId: string) => {
     if (!current()) return null;
     try {
@@ -1711,6 +1731,7 @@ export function createHostDeviceLink(deps: HostDeviceLinkPorts) {
     if (current()) offlineControllers.set(deviceId, { connection, connectionEpoch, linkGeneration });
     onlinePeers.delete(deviceId);
     setControllerPlatform(deviceId, null);
+    gitOps?.releaseController(deviceId);
     releaseAppsInBackground([deviceId]);
     dispatch.handleControllerOffline(deviceId, change);
   }
@@ -1744,6 +1765,7 @@ export function createHostDeviceLink(deps: HostDeviceLinkPorts) {
       for (const id of offlineControllers.keys()) {
         if (!keepController?.(id)) offlineControllers.delete(id);
       }
+      gitOps?.releaseAllControllers(keepController);
       releaseAppsInBackground(keepController ? [...appCallers].filter(id => !keepController(id)) : undefined);
       dispatch.deactivateAllControllers('relay-disconnected', 'all', keepController);
       clearControllerPlatformsExcept(keepController);
@@ -1876,7 +1898,7 @@ export function createHostDeviceLink(deps: HostDeviceLinkPorts) {
     assertCurrent();
     if (!deviceId || deviceId.length > 256) throw new Error('Invalid controller device ID');
     await settings.updateDeviceLinkSetting('revokedControllers', ids => [...new Set([...ids, deviceId])]);
-    access.noteControllerAccessDenied(deviceId); dispatch.purgeRevokedController(deviceId);
+    access.noteControllerAccessDenied(deviceId); gitOps?.releaseController(deviceId); dispatch.purgeRevokedController(deviceId);
   }
   const sync = () => {
     if (!current()) return;
@@ -1884,10 +1906,12 @@ export function createHostDeviceLink(deps: HostDeviceLinkPorts) {
     const value = settings.readDeviceLinkSettings();
     access.syncRemoteControlAccessGeneration();
     for (const id of value.revokedControllers) {
+      gitOps?.releaseController(id);
       dispatch.purgeRevokedController(id);
       if (appCallers.has(id)) releaseAppsInBackground([id]);
     }
     if (!value.remoteControlEnabled || !deps.canRegister()) {
+      gitOps?.releaseAllControllers();
       dispatch.dropAllControllers(client, 'toggle-off'); client.stop();
       releaseAppsInBackground();
     } else {
@@ -2097,7 +2121,7 @@ export function createHostDeviceLink(deps: HostDeviceLinkPorts) {
       offlineControllers.clear(); dispatch.setDispatchPresenceOfflineCheck(null);
       dispatch.setSessionsSubscribedListener(null); dispatch.setHistoryToolNameReader(() => ''); activityTracker.dispose();
       dispatch.dropAllControllers(client, 'shutdown'); client.stop(); agentNet?.close(); registry.clear(); clearControllerPlatforms();
-      await Promise.allSettled([releaseApps(), remoteAgentHost?.dispose()]);
+      await Promise.allSettled([releaseApps(), remoteAgentHost?.dispose(), gitOps?.dispose()]);
       remoteAgentHost = null;
       // Admission is closed before waiting; no handler may write after storage closes.
       await Promise.allSettled([
