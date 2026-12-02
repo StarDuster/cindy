@@ -116,6 +116,11 @@ import { readHostDeviceInfo, readHostDeviceName as deviceName } from './platform
 import { normalizeAgentNetReportedName } from '@cindy/device-link';
 import { registerHostDeviceLinkGitOps, type HostDeviceLinkGitOpsHandle } from './device-link-git-ops.js';
 import type { GitWatchSubscribeFn } from '../../desktop/src/main/git-context/GitContextService.js';
+import {
+  archiveLinkedSideChatOnHost,
+  registerHostMakerObservabilityChannels,
+  type HostMakerObservabilityPorts,
+} from './device-link-maker-observability.js';
 
 /**
  * What each port the Host hands the shared inbound dispatch (dispatch.ts InboundDispatchPorts) can do
@@ -345,6 +350,8 @@ export interface HostDeviceLinkPorts {
     holdGeneration(): number;
     directory(): Promise<readonly DeviceView[]>;
   };
+  /** Maker observability, context compaction/budget, and side-chat ports. */
+  makerObservability?: HostMakerObservabilityPorts;
 }
 
 function readGitSafetyWire() {
@@ -1081,6 +1088,29 @@ export function createHostDeviceLink(deps: HostDeviceLinkPorts) {
     assertCurrent();
     return readGitSafetyWire();
   });
+  registerHostMakerObservabilityChannels({
+    register: (channel, handler) => registry.register(channel, handler),
+    assertCurrent,
+    refuseWhileHeld,
+    assertSameAccountHistoryAccess,
+    captureControllerAccess: (peer, write) => captureControllerAccess(peer, write),
+    publish: deps.publish,
+    updateSessionBudget: async (sessionId, budget, assertAccess) => {
+      const caller = getDeviceLinkInvokeContext();
+      const run = () => call('/api/sessions/update', { sessionId, patch: { contextWindowBudget: budget } });
+      if (caller && assertAccess) {
+        await runDeviceLinkInvokeContext({ ...caller, assertSessionWriteAccess: assertAccess }, run);
+        return;
+      }
+      await run();
+    },
+  }, {
+    ...deps.makerObservability,
+    getLiveSession: deps.makerObservability?.getLiveSession
+      ?? (deps.piSubagent?.getLiveSession
+        ? (sessionId => deps.piSubagent.getLiveSession(sessionId) as ReturnType<NonNullable<HostMakerObservabilityPorts['getLiveSession']>>)
+        : undefined),
+  });
   registry.register('maker:create-session', async ([input]) => {
     const body = requireObject(input);
     const requestedId = typeof body.id === 'string' && body.id ? body.id : null;
@@ -1125,7 +1155,12 @@ export function createHostDeviceLink(deps: HostDeviceLinkPorts) {
         || patch.status !== 'archived' || Object.keys(raw).length !== 2) {
         throwIpcError('INVALID_PARAMS', 'Invalid linked follow-up archive intent');
       }
-      throwIpcError('UNSUPPORTED_CAPABILITY', 'Linked side-chat archive is not supported on the Node Host');
+      return archiveLinkedSideChatOnHost(
+        sessionId,
+        archiveSideChatParentId,
+        { assertCurrent, refuseWhileHeld, captureControllerAccess, publish: deps.publish },
+        deps.makerObservability?.finishSideChatArchive,
+      );
     }
     if (discardWorktreeChanges !== undefined) {
       if (discardWorktreeChanges !== true || patch.status !== 'archived') {
